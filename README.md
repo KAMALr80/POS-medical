@@ -64,6 +64,8 @@ A complete point-of-sale system for a retail pharmacy (medical store), covering 
 
 ## Quick start
 
+> **Go live (Railway + Vercel):** see [DEPLOY.md](DEPLOY.md).
+
 ### Option A — Docker (MySQL + API + UI)
 ```bash
 docker compose up --build

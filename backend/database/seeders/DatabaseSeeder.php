@@ -28,9 +28,11 @@ class DatabaseSeeder extends Seeder
     {
         mt_srand(42);
 
-        $admin = User::create(['name' => 'Admin', 'email' => 'admin@medipos.test', 'password' => 'password', 'role' => 'admin', 'phone' => '9800000001']);
-        User::create(['name' => 'Priya Sharma (Pharmacist)', 'email' => 'pharmacist@medipos.test', 'password' => 'password', 'role' => 'pharmacist']);
-        User::create(['name' => 'Rahul Verma (Cashier)', 'email' => 'cashier@medipos.test', 'password' => 'password', 'role' => 'cashier']);
+        // On a public server set ADMIN_PASSWORD so the demo logins are not "password".
+        $pw = env('ADMIN_PASSWORD', 'password');
+        $admin = User::create(['name' => 'Admin', 'email' => 'admin@medipos.test', 'password' => $pw, 'role' => 'admin', 'phone' => '9800000001']);
+        User::create(['name' => 'Priya Sharma (Pharmacist)', 'email' => 'pharmacist@medipos.test', 'password' => $pw, 'role' => 'pharmacist']);
+        User::create(['name' => 'Rahul Verma (Cashier)', 'email' => 'cashier@medipos.test', 'password' => $pw, 'role' => 'cashier']);
         Auth::setUser($admin);
 
         foreach ([
