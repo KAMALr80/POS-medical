@@ -11,6 +11,7 @@ class SettingController extends Controller
     public const KEYS = [
         'store_name', 'store_address', 'store_phone', 'store_email', 'gstin', 'drug_license_no',
         'invoice_prefix', 'purchase_prefix', 'return_prefix', 'upi_id', 'invoice_footer', 'expiry_alert_days', 'currency',
+        'batch_selection', 'near_expiry_sale_days',
     ];
 
     public function index()

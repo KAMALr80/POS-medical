@@ -30,6 +30,51 @@ class BatchController extends Controller
         return $q->orderBy('expiry_date')->paginate((int) $request->query('per_page', 25));
     }
 
+    /**
+     * Batch traceability: where it came from (purchase/supplier) and exactly which invoices,
+     * customers and doctors it went to. Used for recalls and expiry questions.
+     */
+    public function trace(Batch $batch)
+    {
+        $batch->load('product:id,name,generic_name,unit,barcode,schedule,rack_location', 'supplier:id,name,phone');
+        $purchase = $batch->purchase_id ? \App\Models\Purchase::find($batch->purchase_id, ['id', 'purchase_no', 'supplier_invoice_no', 'invoice_date']) : null;
+
+        $sales = \App\Models\SaleItem::query()
+            ->where('batch_id', $batch->id)
+            ->with('sale:id,invoice_no,created_at,customer_id,customer_name,customer_phone,doctor_id', 'sale.customer:id,name,phone', 'sale.doctor:id,name')
+            ->latest('id')->limit(500)
+            ->get(['id', 'sale_id', 'quantity', 'returned_quantity', 'unit_price', 'line_total']);
+
+        $mv = StockMovement::where('batch_id', $batch->id);
+
+        return [
+            'batch' => $batch,
+            'purchase' => $purchase,
+            'summary' => [
+                'purchased' => (int) (clone $mv)->where('type', 'purchase')->sum('quantity'),
+                'sold' => (int) -(clone $mv)->where('type', 'sale')->sum('quantity'),
+                'returned' => (int) (clone $mv)->where('type', 'sale_return')->sum('quantity'),
+                'written_off' => (int) -(clone $mv)->whereIn('type', ['expired', 'damaged'])->sum('quantity'),
+                'adjusted' => (int) (clone $mv)->where('type', 'adjustment')->sum('quantity'),
+                'in_stock' => $batch->quantity,
+                'customers' => $sales->pluck('sale.customer_id')->filter()->unique()->count(),
+            ],
+            'sales' => $sales,
+            'movements' => (clone $mv)->with('user:id,name')->latest('id')->limit(100)->get(),
+        ];
+    }
+
+    /** Labels for a batch: MPB code identifies the exact batch when scanned at the POS. */
+    public function label(Batch $batch)
+    {
+        $batch->load('product:id,name,unit,pack_size');
+
+        return [
+            'code' => 'MPB'.str_pad((string) $batch->id, 6, '0', STR_PAD_LEFT),
+            'batch' => $batch,
+        ];
+    }
+
     public function update(Request $request, Batch $batch)
     {
         $batch->update($request->validate([

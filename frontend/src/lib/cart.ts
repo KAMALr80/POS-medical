@@ -62,3 +62,19 @@ export function addToCart(cart: CartLine[], product: Product, qty = 1, discount 
   }
   return { cart: next };
 }
+
+/** Add qty of one specific batch (the pack the pharmacist is holding). */
+export function addBatchToCart(cart: CartLine[], product: Product, batch: Batch, qty = 1, discount = 0): { cart: CartLine[]; error?: string } {
+  const next = cart.map((l) => ({ ...l }));
+  const line = next.find((l) => l.batch.id === batch.id);
+  const inCart = line?.quantity ?? 0;
+  if (inCart + qty > batch.quantity) {
+    return { cart, error: `Only ${batch.quantity} ${product.unit}(s) left in batch ${batch.batch_no}.` };
+  }
+  if (line) line.quantity += qty;
+  else next.push({ key: `${product.id}-${batch.id}`, product, batch, quantity: qty, discount_percent: discount });
+  return { cart: next };
+}
+
+/** Sellable batches of a product, earliest expiry first. */
+export const fefoBatches = (p: Product) => [...(p.sellable_batches ?? [])].sort((a, b) => a.expiry_date.localeCompare(b.expiry_date));

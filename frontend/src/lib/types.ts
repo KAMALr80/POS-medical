@@ -24,6 +24,19 @@ export interface Product {
   category?: Named | null; manufacturer?: Named | null;
   total_stock?: number | string; expired_stock?: number | string; nearest_expiry?: string | null; current_mrp?: number | string | null;
   sellable_batches?: Batch[]; batches?: Batch[]; movements?: StockMovement[];
+  /** set by /pos/lookup when the scanned code identified the exact batch of the pack */
+  matched_batch_id?: number | null;
+  scan?: { type: "gs1" | "batch_label" | "barcode"; batch_no?: string | null; expiry?: string | null; serial?: string | null };
+  scan_notice?: string | null;
+}
+
+export interface BatchTrace {
+  batch: Batch & { product: Pick<Product, "id" | "name" | "generic_name" | "unit" | "barcode" | "schedule" | "rack_location">; supplier?: (Named & { phone?: string }) | null };
+  purchase: { id: number; purchase_no: string; supplier_invoice_no?: string | null; invoice_date: string } | null;
+  summary: { purchased: number; sold: number; returned: number; written_off: number; adjusted: number; in_stock: number; customers: number };
+  sales: { id: number; sale_id: number; quantity: number; returned_quantity: number; unit_price: number; line_total: number;
+    sale: { id: number; invoice_no: string; created_at: string; customer_name?: string | null; customer_phone?: string | null; customer?: { id: number; name: string; phone?: string | null } | null; doctor?: Named | null } }[];
+  movements: StockMovement[];
 }
 
 export interface StockMovement {
@@ -58,7 +71,7 @@ export interface Purchase {
   id: number; purchase_no: string; supplier_id: number; supplier_invoice_no?: string | null; invoice_date: string;
   subtotal: number; tax_total: number; discount: number; grand_total: number; paid_amount: number; payment_status: string; notes?: string | null;
   supplier?: Supplier; items_count?: number; created_at: string;
-  items?: { id: number; product?: Named & { unit: string }; batch_no: string; expiry_date: string; quantity: number; free_quantity: number; purchase_price: number; mrp: number; gst_rate: number; tax_amount: number; line_total: number }[];
+  items?: { id: number; batch_id?: number | null; product?: Named & { unit: string }; batch_no: string; expiry_date: string; quantity: number; free_quantity: number; purchase_price: number; mrp: number; gst_rate: number; tax_amount: number; line_total: number }[];
 }
 
 export type Settings = Record<string, string | null>;

@@ -7,6 +7,7 @@ use App\Models\Product;
 use App\Models\Purchase;
 use App\Models\Supplier;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /** Stock-in from a supplier invoice: creates/updates batches and increases stock. */
 class PurchaseService
@@ -34,7 +35,17 @@ class PurchaseService
                 $base = round($item['purchase_price'] * $qty, 2);
                 $tax = round($base * $gst / 100, 2);
 
-                $batch = Batch::lockForUpdate()->firstOrNew(['product_id' => $product->id, 'batch_no' => $item['batch_no']]);
+                $batchNo = strtoupper(trim($item['batch_no']));
+                $batch = Batch::lockForUpdate()->firstOrNew(['product_id' => $product->id, 'batch_no' => $batchNo]);
+
+                // One manufacturing batch has exactly one expiry. If the "same" batch number arrives with a
+                // different expiry it is either a typing mistake or a different batch — never merge them.
+                if ($batch->exists && $batch->expiry_date->toDateString() !== \Carbon\Carbon::parse($item['expiry_date'])->toDateString()) {
+                    throw ValidationException::withMessages([
+                        'items' => "{$product->name}: batch {$batchNo} already exists with expiry {$batch->expiry_date->format('m/Y')}, "
+                            .'but this entry says '.\Carbon\Carbon::parse($item['expiry_date'])->format('m/Y').'. Check the batch number and expiry printed on the pack.',
+                    ]);
+                }
                 $batch->fill([
                     'supplier_id' => $data['supplier_id'],
                     'purchase_id' => $batch->purchase_id ?? $purchase->id,
@@ -50,7 +61,7 @@ class PurchaseService
                 $purchase->items()->create([
                     'product_id' => $product->id,
                     'batch_id' => $batch->id,
-                    'batch_no' => $item['batch_no'],
+                    'batch_no' => $batchNo,
                     'expiry_date' => $item['expiry_date'],
                     'quantity' => $qty,
                     'free_quantity' => $free,

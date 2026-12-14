@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Batch;
 use App\Models\Product;
+use App\Services\ScanCode;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -50,18 +51,61 @@ class ProductController extends Controller
             ->orderBy('name')->limit(15)->get();
     }
 
-    /** Barcode / SKU scan → product with sellable batches (FEFO order). */
-    public function lookup(string $code)
+    /**
+     * Scan → product. Understands plain barcodes/SKU, MediPOS batch labels (MPB…) and GS1 2D codes
+     * (DataMatrix/QR with GTIN + batch + expiry). When the scanned code identifies the exact batch
+     * of the physical pack, `matched_batch` is returned so the POS bills that batch, not just FEFO.
+     *
+     * The code may come as a path segment or as ?code= (needed for GS1 codes with separators).
+     */
+    public function lookup(Request $request, ?string $code = null)
     {
-        $product = Product::query()->select('products.*')->withStock()
-            ->where('is_active', true)
-            ->where(fn ($w) => $w->where('barcode', $code)->orWhere('sku', $code))
-            ->with(['sellableBatches:id,product_id,batch_no,expiry_date,mrp,selling_price,quantity'])
-            ->first();
+        $code = (string) ($request->query('code') ?? $code);
+        $scan = ScanCode::parse($code);
+        $with = ['sellableBatches:id,product_id,batch_no,expiry_date,mrp,selling_price,quantity'];
+        $base = fn () => Product::query()->select('products.*')->withStock()->where('is_active', true)->with($with);
+
+        $matched = null;
+        $notice = null;
+
+        if ($scan->type === 'batch_label') {
+            $matched = Batch::find($scan->batchId);
+            $product = $matched ? $base()->find($matched->product_id) : null;
+        } else {
+            $product = $base()->where(function ($w) use ($scan) {
+                $w->whereIn('barcode', $scan->barcodeCandidates())->orWhere('sku', $scan->raw);
+            })->first();
+
+            if ($product && $scan->type === 'gs1' && $scan->batchNo) {
+                $candidates = $scan->batchCandidates();
+                $matched = Batch::where('product_id', $product->id)->whereIn('batch_no', $candidates)->get()
+                    ->sortBy(fn ($b) => array_search($b->batch_no, $candidates))->first();
+                if (! $matched) {
+                    $notice = "Batch {$scan->batchNo}".($scan->expiry ? ' (exp '.date('m/y', strtotime($scan->expiry)).')' : '')
+                        .' is not in stock records — check the purchase entry. Billing from the earliest-expiry batch instead.';
+                }
+            }
+        }
 
         if (! $product) {
             return response()->json(['message' => "No product found for code {$code}"], 404);
         }
+
+        if ($matched) {
+            if ($matched->is_expired) {
+                return response()->json([
+                    'message' => "EXPIRED pack: {$product->name}, batch {$matched->batch_no}, expired on {$matched->expiry_date->format('d/m/Y')}. Do not sell — keep aside for return/write-off.",
+                ], 422);
+            }
+            if ($matched->quantity <= 0) {
+                $notice = "Batch {$matched->batch_no} shows 0 stock in the system — billing from another batch. Please verify stock.";
+                $matched = null;
+            }
+        }
+
+        $product->setAttribute('matched_batch_id', $matched?->id);
+        $product->setAttribute('scan', ['type' => $scan->type, 'batch_no' => $scan->batchNo, 'expiry' => $scan->expiry, 'serial' => $scan->serial]);
+        $product->setAttribute('scan_notice', $notice);
 
         return $product;
     }

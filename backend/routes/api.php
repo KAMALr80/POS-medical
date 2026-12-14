@@ -14,7 +14,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // ---- POS / billing (all roles) -------------------------------------------
     Route::get('/pos/search', [Api\ProductController::class, 'posSearch']);
-    Route::get('/pos/lookup/{code}', [Api\ProductController::class, 'lookup']);
+    Route::get('/pos/lookup', [Api\ProductController::class, 'lookup']);           // ?code= (GS1 codes)
+    Route::get('/pos/lookup/{code}', [Api\ProductController::class, 'lookup'])->where('code', '.*');
     Route::get('/sales', [Api\SaleController::class, 'index']);
     Route::post('/sales', [Api\SaleController::class, 'store']);
     Route::get('/sales/{sale}', [Api\SaleController::class, 'show']);
@@ -41,6 +42,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::apiResource('suppliers', Api\SupplierController::class);
 
         Route::get('/batches', [Api\BatchController::class, 'index']);
+        Route::get('/batches/{batch}/trace', [Api\BatchController::class, 'trace']);
+        Route::get('/batches/{batch}/label', [Api\BatchController::class, 'label']);
         Route::put('/batches/{batch}', [Api\BatchController::class, 'update']);
         Route::post('/batches/{batch}/adjust', [Api\BatchController::class, 'adjust']);
         Route::get('/stock-movements', [Api\BatchController::class, 'movements']);

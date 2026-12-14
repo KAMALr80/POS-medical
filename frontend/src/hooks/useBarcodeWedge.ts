@@ -31,16 +31,22 @@ export function useBarcodeWedge(onScan: (code: string) => void, enabled = true) 
           e.stopPropagation();
           // remove the characters the scanner typed into a focused text field
           const el = document.activeElement as HTMLInputElement | null;
-          if (el && "value" in el && typeof el.value === "string" && el.value.endsWith(code)) {
+          const typed = code.replace(/\x1D/g, "");
+          if (el && "value" in el && typeof el.value === "string" && el.value.endsWith(typed)) {
             const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-            setter?.call(el, el.value.slice(0, -code.length));
+            setter?.call(el, el.value.slice(0, -typed.length));
             el.dispatchEvent(new Event("input", { bubbles: true }));
           }
           cb.current(code);
         }
         return;
       }
-      if (e.key.length === 1) { buf.current += e.key; times.current.push(now); }
+      // GS1 2D codes contain an invisible group separator (GS, ASCII 29). Scanners in keyboard mode send it
+      // as Ctrl+] (or an unidentified key); keep it so batch and serial number are not glued together.
+      if ((e.ctrlKey && e.key === "]") || (e.key === "Unidentified" && buf.current.length > 0)) {
+        e.preventDefault(); buf.current += "\x1D"; times.current.push(now); return;
+      }
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) { buf.current += e.key; times.current.push(now); }
     };
     window.addEventListener("keydown", handler, true);
     return () => window.removeEventListener("keydown", handler, true);

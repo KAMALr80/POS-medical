@@ -126,4 +126,80 @@ class PosFlowTest extends TestCase
         $this->postJson('/api/products', ['name' => 'X', 'gst_rate' => 12, 'schedule' => 'OTC'])->assertForbidden();
         $this->getJson('/api/pos/search?q=dolo')->assertOk()->assertJsonCount(1);
     }
+
+    public function test_gs1_2d_code_picks_the_exact_batch_of_the_pack(): void
+    {
+        $late = Batch::where('batch_no', 'LATE')->first();
+        $exp = $late->expiry_date->format('ymd');
+
+        // human readable form
+        $this->getJson('/api/pos/lookup?code='.urlencode("(01)08901234567890(17){$exp}(10)LATE(21)SN001"))
+            ->assertOk()->assertJsonPath('matched_batch_id', $late->id)->assertJsonPath('scan.batch_no', 'LATE');
+
+        // raw form from a 2D scanner: symbology prefix + GS separator after the variable-length batch
+        $raw = "]d2010890123456789017{$exp}10LATE\x1D21SN002";
+        $this->getJson('/api/pos/lookup?code='.urlencode($raw))
+            ->assertOk()->assertJsonPath('matched_batch_id', $late->id);
+
+        // GS separator lost by a keyboard-wedge scanner: "LATE" + "21SN003" glued together
+        $this->getJson('/api/pos/lookup?code='.urlencode("010890123456789017{$exp}10LATE21SN003"))
+            ->assertOk()->assertJsonPath('matched_batch_id', $late->id);
+
+        // unknown batch → product still found, FEFO used, notice shown
+        $this->getJson('/api/pos/lookup?code='.urlencode('(01)08901234567890(10)NOPE'))
+            ->assertOk()->assertJsonPath('matched_batch_id', null)->assertJsonPath('scan_notice', fn ($n) => str_contains($n, 'NOPE'));
+    }
+
+    public function test_scanning_an_expired_pack_is_refused(): void
+    {
+        $expired = Batch::where('batch_no', 'EXPIRED')->first();
+        $this->getJson('/api/pos/lookup?code='.urlencode('(01)08901234567890(10)EXPIRED'))
+            ->assertUnprocessable()->assertJson(fn ($j) => $j->where('message', fn ($m) => str_contains($m, 'EXPIRED pack'))->etc());
+
+        $this->getJson('/api/pos/lookup/MPB'.str_pad((string) $expired->id, 6, '0', STR_PAD_LEFT))->assertUnprocessable();
+    }
+
+    public function test_batch_label_code_picks_batch(): void
+    {
+        $late = Batch::where('batch_no', 'LATE')->first();
+        $code = $this->getJson("/api/batches/{$late->id}/label")->assertOk()->json('code');
+        $this->assertSame('MPB'.str_pad((string) $late->id, 6, '0', STR_PAD_LEFT), $code);
+        $this->getJson("/api/pos/lookup/{$code}")->assertOk()->assertJsonPath('matched_batch_id', $late->id);
+    }
+
+    public function test_same_batch_number_with_different_expiry_is_rejected_on_purchase(): void
+    {
+        $s = Supplier::create(['name' => 'Distributor']);
+        $payload = fn ($expiry) => [
+            'supplier_id' => $s->id, 'invoice_date' => now()->toDateString(),
+            'items' => [['product_id' => $this->product->id, 'batch_no' => 'late', 'expiry_date' => $expiry, 'quantity' => 5, 'purchase_price' => 20, 'mrp' => 33.6]],
+        ];
+
+        $this->postJson('/api/purchases', $payload(now()->addYears(3)->toDateString()))
+            ->assertUnprocessable()->assertJsonValidationErrors('items');
+
+        // same batch, same expiry → stock is topped up (batch no is normalised to upper case)
+        $this->postJson('/api/purchases', $payload(Batch::where('batch_no', 'LATE')->first()->expiry_date->toDateString()))->assertCreated();
+        $this->assertSame(15, Batch::where('batch_no', 'LATE')->value('quantity'));
+    }
+
+    public function test_batch_trace_shows_which_invoices_sold_the_batch(): void
+    {
+        $c = Customer::create(['name' => 'Sneha', 'phone' => '9876500002']);
+        $late = Batch::where('batch_no', 'LATE')->first();
+        $sale = $this->postJson('/api/sales', [
+            'customer_id' => $c->id,
+            'items' => [['product_id' => $this->product->id, 'batch_id' => $late->id, 'quantity' => 2]],
+            'payments' => [['method' => 'cash', 'amount' => 100]],
+        ])->assertCreated()->json();
+
+        $this->getJson("/api/batches/{$late->id}/trace")->assertOk()
+            ->assertJsonPath('summary.sold', 2)
+            ->assertJsonPath('summary.in_stock', 8)
+            ->assertJsonPath('summary.customers', 1)
+            ->assertJsonPath('sales.0.sale.invoice_no', $sale['invoice_no'])
+            ->assertJsonPath('sales.0.sale.customer.name', 'Sneha');
+
+        $this->getJson('/api/sales?search=LATE')->assertOk()->assertJsonPath('total', 1);
+    }
 }

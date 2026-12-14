@@ -47,7 +47,7 @@ export default function ExpiryPage() {
               return (
                 <tr key={b.id}>
                   <td><Link href={`/inventory/${b.product_id}`} className="font-medium hover:text-teal-700">{b.product?.name}</Link><div className="text-xs text-slate-500">{b.product?.generic_name}</div></td>
-                  <td>{b.batch_no}</td><td>{expiry(b.expiry_date)}</td>
+                  <td><Link href={`/inventory/batches/${b.id}`} className="font-mono text-teal-700 hover:underline">{b.batch_no}</Link></td><td>{expiry(b.expiry_date)}</td>
                   <td><Badge tone={d <= 0 ? "red" : d <= 30 ? "red" : "amber"}>{d <= 0 ? `${-d}d ago` : `${d}d`}</Badge></td>
                   <td className="tabular font-medium">{b.quantity}</td>
                   <td className="tabular">{money(b.quantity * Number(b.purchase_price ?? 0))}</td>

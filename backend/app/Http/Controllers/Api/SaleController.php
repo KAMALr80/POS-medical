@@ -19,7 +19,8 @@ class SaleController extends Controller
             $q->where(fn ($w) => $w->where('invoice_no', 'like', "%{$s}%")
                 ->orWhere('customer_name', 'like', "%{$s}%")
                 ->orWhere('customer_phone', 'like', "%{$s}%")
-                ->orWhereHas('customer', fn ($c) => $c->where('name', 'like', "%{$s}%")->orWhere('phone', 'like', "%{$s}%")));
+                ->orWhereHas('customer', fn ($c) => $c->where('name', 'like', "%{$s}%")->orWhere('phone', 'like', "%{$s}%"))
+                ->orWhereHas('items', fn ($i) => $i->where('batch_no', $s)));
         }
         if ($from = $request->query('from')) {
             $q->whereDate('created_at', '>=', $from);

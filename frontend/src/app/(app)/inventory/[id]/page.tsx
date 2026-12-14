@@ -4,11 +4,12 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
-import { ArrowLeft, Pencil, Printer, SlidersHorizontal } from "lucide-react";
+import { ArrowLeft, Pencil, Printer, SlidersHorizontal, Tag } from "lucide-react";
 import { api } from "@/lib/api";
 import { useApi } from "@/hooks/useApi";
 import { Barcode } from "@/components/Barcode";
 import { ProductForm } from "@/components/inventory/ProductForm";
+import { BatchLabels } from "@/components/inventory/BatchLabels";
 import { Badge, Button, Card, Empty, Field, Input, Modal, PageHeader, ScheduleBadge, Select, Spinner, Table } from "@/components/ui";
 import { dateTime, expiry, money } from "@/lib/format";
 import type { Batch, Product } from "@/lib/types";
@@ -19,6 +20,7 @@ export default function ProductDetail() {
   const [edit, setEdit] = useState(false);
   const [adjust, setAdjust] = useState<Batch | null>(null);
   const [labels, setLabels] = useState(false);
+  const [batchLabels, setBatchLabels] = useState<number | null>(null);
 
   if (loading || !p) return <Spinner />;
   const live = p.batches?.filter((b) => b.quantity > 0) ?? [];
@@ -50,19 +52,19 @@ export default function ProductDetail() {
         </Card>
       </div>
 
-      <Card title="Batches (FEFO order — first to expire is sold first)">
+      <Card title="Batches — each delivery is kept separately with its own expiry (earliest expiry is sold first)">
         {!p.batches?.length ? <Empty>No batches yet — add stock via a purchase.</Empty> : (
           <Table head={["Batch", "Expiry", "Supplier", "Purchase", "MRP", "Selling", "Qty", ""]}>
             {p.batches.map((b) => (
               <tr key={b.id} className={b.quantity === 0 ? "opacity-50" : ""}>
-                <td className="font-medium">{b.batch_no}</td>
+                <td><Link href={`/inventory/batches/${b.id}`} className="font-mono font-medium text-teal-700 hover:underline">{b.batch_no}</Link></td>
                 <td>{expiry(b.expiry_date)} {b.is_expired ? <Badge tone="red">Expired</Badge> : (b.days_to_expiry ?? 999) <= 90 ? <Badge tone="amber">{b.days_to_expiry}d</Badge> : null}</td>
                 <td>{b.supplier?.name ?? "—"}</td>
                 <td className="tabular">{money(b.purchase_price)}</td>
                 <td className="tabular">{money(b.mrp)}</td>
                 <td className="tabular">{money(b.selling_price)}</td>
                 <td className="tabular font-semibold">{b.quantity}</td>
-                <td><Button size="sm" variant="ghost" onClick={() => setAdjust(b)}><SlidersHorizontal className="h-3.5 w-3.5" />Adjust</Button></td>
+                <td className="whitespace-nowrap"><Button size="sm" variant="ghost" onClick={() => setBatchLabels(b.id)}><Tag className="h-3.5 w-3.5" />Labels</Button><Button size="sm" variant="ghost" onClick={() => setAdjust(b)}><SlidersHorizontal className="h-3.5 w-3.5" />Adjust</Button></td>
               </tr>
             ))}
           </Table>
@@ -87,6 +89,7 @@ export default function ProductDetail() {
 
       {edit && <ProductForm open={edit} product={p} onClose={() => setEdit(false)} onSaved={() => { setEdit(false); reload(); }} />}
       <AdjustModal batch={adjust} onClose={() => setAdjust(null)} onDone={() => { setAdjust(null); reload(); }} />
+      {batchLabels && <BatchLabels batchId={batchLabels} onClose={() => setBatchLabels(null)} />}
       <LabelModal open={labels} onClose={() => setLabels(false)} product={p} />
     </div>
   );

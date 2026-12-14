@@ -7,11 +7,11 @@ import { Plus, ScanBarcode, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useApi, useDebounce } from "@/hooks/useApi";
 import { useBarcodeWedge } from "@/hooks/useBarcodeWedge";
-import { Button, Card, Field, Input, PageHeader, Select, Table } from "@/components/ui";
-import { money, round2, today } from "@/lib/format";
-import type { Paginated, Product, Supplier } from "@/lib/types";
+import { Badge, Button, Card, Field, Input, PageHeader, Select, Table } from "@/components/ui";
+import { daysUntil, expiry, money, round2, today } from "@/lib/format";
+import type { Batch, Paginated, Product, Supplier } from "@/lib/types";
 
-interface Line { product: Product; batch_no: string; expiry_date: string; mfg_date: string; quantity: number; free_quantity: number; purchase_price: number; mrp: number; gst_rate: number }
+interface Line { product: Product; existing: Batch[]; batch_no: string; expiry_date: string; mfg_date: string; quantity: number; free_quantity: number; purchase_price: number; mrp: number; gst_rate: number }
 
 export default function NewPurchase() {
   const router = useRouter();
@@ -27,17 +27,40 @@ export default function NewPurchase() {
   const { data: found } = useApi<Paginated<Product>>(dq ? "/products" : null, { search: dq, per_page: 8 });
   const [busy, setBusy] = useState(false);
 
-  const addProduct = (p: Product) => {
-    setLines((l) => [...l, { product: p, batch_no: "", expiry_date: "", mfg_date: "", quantity: 10, free_quantity: 0, purchase_price: 0, mrp: Number(p.current_mrp ?? 0), gst_rate: p.gst_rate }]);
+  /** Adds a line and loads the batches already in stock, so old and new stock are clearly separate. */
+  const addProduct = async (p: Product, scanned?: { batch_no?: string | null; expiry?: string | null }) => {
     setQ("");
+    let existing: Batch[] = [];
+    try { existing = (await api.get<Product>(`/products/${p.id}`)).batches?.filter((b) => b.quantity > 0) ?? []; } catch { /* ignore */ }
+    setLines((l) => [...l, {
+      product: p, existing, batch_no: scanned?.batch_no ?? "", expiry_date: scanned?.expiry ?? "", mfg_date: "",
+      quantity: 10, free_quantity: 0, purchase_price: 0, mrp: Number(p.current_mrp ?? 0), gst_rate: p.gst_rate,
+    }]);
+    if (scanned?.batch_no) toast.success(`Batch ${scanned.batch_no}${scanned.expiry ? ` · exp ${expiry(scanned.expiry)}` : ""} read from the 2D code`);
   };
   useBarcodeWedge(async (code) => {
-    try { addProduct(await api.get<Product>(`/pos/lookup/${code}`)); }
-    catch {
+    try {
+      const p = await api.get<Product>("/pos/lookup", { code });
+      addProduct(p, p.scan?.type === "gs1" ? { batch_no: p.scan.batch_no, expiry: p.scan.expiry } : undefined);
+    } catch {
       const r = await api.get<Paginated<Product>>("/products", { search: code });
       if (r.data[0]) addProduct(r.data[0]); else toast.error(`No product with barcode ${code}. Create it in Inventory first.`);
     }
   });
+
+  /** Problems with a line's batch/expiry: same batch number must have the same expiry. */
+  const check = (l: Line): { level: "error" | "warn"; msg: string } | null => {
+    if (!l.batch_no || !l.expiry_date) return null;
+    const same = l.existing.find((b) => b.batch_no.toUpperCase() === l.batch_no.trim().toUpperCase());
+    if (same && same.expiry_date.slice(0, 7) !== l.expiry_date.slice(0, 7)) {
+      return { level: "error", msg: `Batch ${same.batch_no} is already in stock with expiry ${expiry(same.expiry_date)}. A batch has only one expiry — check the pack.` };
+    }
+    const d = daysUntil(l.expiry_date);
+    if (d <= 0) return { level: "error", msg: "This stock is already expired." };
+    if (d <= 90) return { level: "warn", msg: `Short expiry from supplier: only ${d} days left.` };
+    if (same) return { level: "warn", msg: `Same batch as existing stock — quantity will be added to batch ${same.batch_no}.` };
+    return null;
+  };
 
   const upd = (i: number, patch: Partial<Line>) => setLines((l) => l.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   const calc = (l: Line) => { const base = round2(l.purchase_price * l.quantity); const tax = round2((base * l.gst_rate) / 100); return { base, tax, total: base + tax }; };
@@ -49,6 +72,8 @@ export default function NewPurchase() {
     if (!supplierId) return toast.error("Select a supplier");
     if (!lines.length) return toast.error("Add at least one item");
     if (lines.some((l) => !l.batch_no || !l.expiry_date)) return toast.error("Batch no and expiry are required for every line");
+    const bad = lines.map(check).find((c) => c?.level === "error");
+    if (bad) return toast.error(bad.msg);
     setBusy(true);
     try {
       const p = await api.post<{ id: number; purchase_no: string }>("/purchases", {
@@ -86,7 +111,14 @@ export default function NewPurchase() {
           <Table head={["Product", "Batch no *", "Mfg", "Expiry *", "Qty", "Free", "Rate (excl. GST)", "MRP", "GST %", "Total", ""]}>
             {lines.map((l, i) => (
               <tr key={i}>
-                <td className="font-medium">{l.product.name}<div className="text-xs text-slate-400">{l.product.pack_size}</div></td>
+                <td className="min-w-52 font-medium">{l.product.name}<div className="text-xs text-slate-400">{l.product.pack_size}</div>
+                  {l.existing.length > 0 && (
+                    <div className="mt-1 text-[11px] font-normal text-slate-500">In stock now:{" "}
+                      {l.existing.map((b) => <span key={b.id} className="mr-1 inline-block rounded bg-slate-100 px-1">{b.batch_no} · exp {expiry(b.expiry_date)} · {b.quantity}</span>)}
+                    </div>
+                  )}
+                  {(() => { const c = check(l); return c ? <div className="mt-1"><Badge tone={c.level === "error" ? "red" : "amber"} className="whitespace-normal text-left">{c.msg}</Badge></div> : null; })()}
+                </td>
                 <td><Input value={l.batch_no} onChange={(e) => upd(i, { batch_no: e.target.value })} className="w-28" /></td>
                 <td><Input type="month" value={l.mfg_date.slice(0, 7)} onChange={(e) => upd(i, { mfg_date: e.target.value ? `${e.target.value}-01` : "" })} className="w-36" /></td>
                 <td><Input type="month" value={l.expiry_date.slice(0, 7)} onChange={(e) => { const [y, m] = e.target.value.split("-").map(Number); upd(i, { expiry_date: e.target.value ? new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10) : "" }); }} className="w-36" /></td>

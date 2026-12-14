@@ -7,14 +7,15 @@ import {
   Camera, CheckCircle2, FileText, Minus, PauseCircle, Pill, Play, Plus, Printer, ScanBarcode, Search, ShieldAlert, Trash2, User, X,
 } from "lucide-react";
 import { api } from "@/lib/api";
-import { addToCart, cartTotals, CartLine, lineCalc } from "@/lib/cart";
+import { addBatchToCart, addToCart, cartTotals, CartLine, fefoBatches, lineCalc } from "@/lib/cart";
 import { expiry, daysUntil, money, num } from "@/lib/format";
-import type { Customer, Doctor, Payment, Product, Sale } from "@/lib/types";
+import type { Batch, Customer, Doctor, Payment, Product, Sale } from "@/lib/types";
 import { useAuth } from "@/components/AuthProvider";
 import { useBarcodeWedge } from "@/hooks/useBarcodeWedge";
 import { useApi, useDebounce } from "@/hooks/useApi";
 import { CameraScanner } from "@/components/CameraScanner";
 import { PaymentModal } from "@/components/pos/PaymentModal";
+import { BatchPicker } from "@/components/pos/BatchPicker";
 import { Badge, Button, Card, Field, Input, Modal, ScheduleBadge, Select, cx } from "@/components/ui";
 
 interface HeldBill { id: string; at: string; cart: CartLine[]; customer: Customer | null; label: string }
@@ -60,30 +61,57 @@ export default function PosPage() {
   }, [dq]);
   const shown = query.trim() ? results : [];
 
+  const [picker, setPicker] = useState<Product | null>(null);
+  const batchMode = settings.batch_selection === "fefo" ? "fefo" : "ask";
+  const nearDays = Number(settings.near_expiry_sale_days ?? 30) || 30;
+  const cartRef = useRef(cart);
+  useEffect(() => { cartRef.current = cart; }, [cart]);
+  const inCart = useCallback((batchId: number) => cartRef.current.find((l) => l.batch.id === batchId)?.quantity ?? 0, []);
+
+  const afterAdd = () => { setQuery(""); setResults([]); searchRef.current?.focus(); };
+
+  /** Add the exact batch the pharmacist is holding. */
+  const addBatch = useCallback((p: Product, b: Batch, qty = 1) => {
+    const r = addBatchToCart(cartRef.current, p, b, qty, billDisc);
+    if (r.error) { toast.error(r.error); beep(false); return; }
+    setCart(r.cart); beep(true);
+    const days = daysUntil(b.expiry_date);
+    if (days <= nearDays) toast.warning(`${p.name}: batch ${b.batch_no} expires in ${days} days (${expiry(b.expiry_date)}). Inform the customer.`);
+    afterAdd();
+  }, [billDisc, nearDays]);
+
+  /** Product without a known batch: ask which batch when there are several, otherwise FEFO. */
   const add = useCallback((p: Product, qty = 1) => {
-    setCart((c) => {
-      const r = addToCart(c, p, qty, billDisc);
-      if (r.error) { toast.error(r.error); beep(false); } else beep(true);
-      return r.cart;
-    });
-    setQuery(""); setResults([]);
-    searchRef.current?.focus();
-  }, [billDisc]);
+    const available = fefoBatches(p).filter((b) => b.quantity - inCart(b.id) > 0);
+    if (batchMode === "ask" && available.length > 1) { setPicker(p); afterAdd(); return; }
+    const r = addToCart(cartRef.current, p, qty, billDisc);
+    if (r.error) { toast.error(r.error); beep(false); } else beep(true);
+    setCart(r.cart);
+    afterAdd();
+  }, [billDisc, batchMode, inCart]);
 
   const scan = useCallback(async (code: string) => {
     try {
-      const p = await api.get<Product>(`/pos/lookup/${encodeURIComponent(code.trim())}`);
-      add(p);
-      toast.success(`Added ${p.name}`, { duration: 1200 });
+      const p = await api.get<Product>("/pos/lookup", { code: code.trim() });
+      if (p.scan_notice) toast.warning(p.scan_notice, { duration: 6000 });
+      const exact = p.matched_batch_id ? p.sellable_batches?.find((b) => b.id === p.matched_batch_id) : undefined;
+      if (exact) {
+        addBatch(p, exact);
+        toast.success(`Added ${p.name} · batch ${exact.batch_no} · exp ${expiry(exact.expiry_date)}`, { duration: 1800 });
+      } else {
+        add(p);
+      }
     } catch (e) {
       beep(false);
-      toast.error((e as Error).message);
+      toast.error((e as Error).message, { duration: 6000 });
     }
-  }, [add]);
+  }, [add, addBatch]);
 
-  useBarcodeWedge(scan, !payOpen && !done && !cameraOpen);
+  useBarcodeWedge(scan, !payOpen && !done && !cameraOpen && !picker);
 
   const totals = cartTotals(cart);
+  /** render-time version of inCart (reads state, not the ref) */
+  const qtyInBill = (batchId: number) => cart.find((l) => l.batch.id === batchId)?.quantity ?? 0;
   const rxLevel = cart.some((l) => ["H1", "X"].includes(l.product.schedule)) ? "mandatory" : cart.some((l) => l.product.requires_prescription) ? "advised" : null;
   const rxMissing = rxLevel === "mandatory" && !doctorId && !rxNo.trim();
 
@@ -223,17 +251,22 @@ export default function PosPage() {
                     return (
                       <tr key={l.key} className="align-middle">
                         <td className="px-3 py-2 text-slate-400">{i + 1}</td>
-                        <td className="px-3 py-2">
+                        <td className="min-w-44 px-3 py-2">
                           <div className="flex items-center gap-1.5 font-medium text-slate-900">{l.product.name}<ScheduleBadge schedule={l.product.schedule} /></div>
                           <div className="text-xs text-slate-500">{l.product.generic_name} · {l.product.pack_size}</div>
                         </td>
                         <td className="px-3 py-2">
                           {(l.product.sellable_batches?.length ?? 0) > 1 ? (
                             <Select value={l.batch.id} onChange={(e) => changeBatch(l.key, Number(e.target.value))} className="w-48 py-1 text-xs">
-                              {l.product.sellable_batches!.map((b) => <option key={b.id} value={b.id}>{b.batch_no} · {expiry(b.expiry_date)} · {b.quantity}</option>)}
+                              {fefoBatches(l.product).map((b) => <option key={b.id} value={b.id}>{b.batch_no} · Exp {expiry(b.expiry_date)} · {b.quantity} left</option>)}
                             </Select>
                           ) : <div className="text-xs">{l.batch.batch_no}</div>}
-                          <div className={cx("mt-0.5 text-xs", days <= 90 ? "text-amber-600" : "text-slate-500")}>Exp {expiry(l.batch.expiry_date)}{days <= 90 && ` · ${days}d left`}</div>
+                          <div className={cx("mt-0.5 text-xs font-medium", days <= nearDays ? "text-rose-600" : days <= 90 ? "text-amber-600" : "text-slate-500")}>Exp {expiry(l.batch.expiry_date)}{days <= 90 && ` · ${days}d left`}</div>
+                          {days <= nearDays && <div className="mt-0.5"><Badge tone="red">Short expiry — tell customer</Badge></div>}
+                          {(() => {
+                            const older = fefoBatches(l.product).find((b) => b.expiry_date < l.batch.expiry_date && b.quantity - qtyInBill(b.id) > 0);
+                            return older ? <div className="mt-0.5 max-w-48 text-[11px] leading-tight text-amber-700">Older batch {older.batch_no} (exp {expiry(older.expiry_date)}) still in stock — sell that first if the pack matches</div> : null;
+                          })()}
                         </td>
                         <td className="px-3 py-2">
                           <div className="flex items-center justify-center gap-1">
@@ -335,6 +368,10 @@ export default function PosPage() {
       {cameraOpen && <CameraScanner open={cameraOpen} onClose={() => setCameraOpen(false)} onScan={scan} />}
       {payOpen && <PaymentModal open={payOpen} onClose={() => setPayOpen(false)} total={totals.grand} upiId={settings.upi_id} storeName={settings.store_name}
         hasCustomer={!!customer} busy={busy} onConfirm={complete} />}
+      {picker && (
+        <BatchPicker product={picker} inCart={qtyInBill} nearDays={nearDays} onClose={() => setPicker(null)}
+          onPick={(b) => { const p = picker; setPicker(null); addBatch(p, b); }} />
+      )}
       <CustomerPicker open={custOpen} onClose={() => setCustOpen(false)} onPick={(c) => { setCustomer(c); setCustOpen(false); }} />
 
       <Modal open={heldOpen} onClose={() => setHeldOpen(false)} title="Held bills" size="sm">

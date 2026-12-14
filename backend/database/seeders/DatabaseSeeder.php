@@ -46,6 +46,8 @@ class DatabaseSeeder extends Seeder
             'upi_id' => 'medipos@upi',
             'invoice_footer' => 'Goods once sold will be taken back only with bill within 7 days. Get well soon!',
             'expiry_alert_days' => '90',
+            'batch_selection' => 'ask',       // ask | fefo — what to do when a scanned item has several batches
+            'near_expiry_sale_days' => '30',  // warn at billing when a batch expires within this many days
             'currency' => '₹',
         ] as $k => $v) {
             Setting::create(['key' => $k, 'value' => $v]);
@@ -128,7 +130,7 @@ class DatabaseSeeder extends Seeder
                     continue; // second batch only for every 3rd product
                 }
                 // round 0: older batch (some expire soon), round 1: fresh batch
-                $months = $round === 0 ? [2, 5, 8, 14, 20][$i % 5] : 24;
+                $months = $round === 0 ? [1, 5, 8, 14, 20][$i % 5] : 24; // e.g. Dolo 650: old stock expires next month, new stock in 2 years
                 $qty = $mrp > 1000 ? 12 : ($round === 0 ? mt_rand(60, 150) : mt_rand(40, 120));
                 if ($round === 0 && in_array($i, [9, 18, 29])) {
                     $qty = mt_rand(3, 6); // low stock items
@@ -205,6 +207,9 @@ class DatabaseSeeder extends Seeder
                     continue; // e.g. ran out of stock for a random pick
                 }
                 $ts = now()->subDays($d)->setTime(mt_rand(9, 21), mt_rand(0, 59));
+                if ($ts->isFuture()) {
+                    $ts = now()->subMinutes(mt_rand(5, 300)); // today's bills: only in the past
+                }
                 Sale::whereKey($sale->id)->update(['created_at' => $ts, 'updated_at' => $ts]);
                 DB::table('stock_movements')->where('reference_type', Sale::class)->where('reference_id', $sale->id)->update(['created_at' => $ts]);
             }

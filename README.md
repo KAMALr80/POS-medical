@@ -22,7 +22,7 @@ A complete point-of-sale system for a retail pharmacy (medical store), covering 
   - USB / Bluetooth scanners work out of the box (keyboard-wedge detection — scan anytime, no need to click a field).
   - **Camera scanning** (phone / tablet / webcam) for EAN-13, EAN-8, UPC, Code-128, Code-39, QR, DataMatrix.
   - Manual search by brand, **generic / salt name**, barcode or SKU with keyboard navigation.
-- **FEFO batch allocation** — the earliest-expiring batch is sold first; quantity automatically spills into the next batch. Cashier can switch batch per line.
+- **Batch-accurate billing** — GS1 2D codes and MediPOS batch labels pick the exact batch; otherwise a batch picker (or automatic FEFO) — see *Same medicine, different expiry* below.
 - **Expired batches can never be sold**; overselling is blocked server-side.
 - **Prescription rules** — Schedule **H1 / X** drugs require a doctor or Rx number (enforced by the API); Schedule **H** shows a warning.
 - Per-line and bill-level discount, live **GST back-calculation** from GST-inclusive MRP, CGST/SGST split, round-off.
@@ -59,6 +59,38 @@ A complete point-of-sale system for a retail pharmacy (medical store), covering 
 | Cashier | POS billing, sales/invoices, customers, doctors |
 | Pharmacist | + inventory, purchases, expiry, returns, suppliers, reports |
 | Admin | everything + store settings & users |
+
+---
+
+## Same medicine, different expiry — how batches work
+
+> **हिंदी में:** मान लीजिए Dolo 650 का पुराना stock **01/27** में expire होगा और नया stock **12/28** expiry का आया।
+> दोनों का product barcode एक ही होता है, पर MediPOS में ये **दो अलग batch** रहते हैं — हर batch का अपना batch no., expiry, MRP और stock।
+>
+> 1. **Stock-in:** Purchase में हर लाइन पर batch no. + expiry डालें (2D code scan करें तो अपने-आप भर जाते हैं)। स्क्रीन पर पुराना stock भी दिखता है।
+>    अगर वही batch no. अलग expiry के साथ डाला गया तो system रोक देता है (typing की गलती पकड़ने के लिए)।
+> 2. **Billing:** scan करने पर अगर दवा के कई batch हैं तो popup पूछता है *"हाथ वाले पैक का batch कौन सा है?"* — पैक पर छपा batch/exp मिलाकर 1/2 दबाएँ।
+>    सबसे पहले expire होने वाला batch ऊपर "Sell first (FEFO)" दिखता है।
+>    - दवा के पैक पर **2D/QR (GS1 DataMatrix)** code हो तो scan करते ही सही batch अपने-आप चुन लिया जाता है — कोई popup नहीं।
+>    - पुराने पैक पर 2D code न हो तो **batch label** print करके चिपकाएँ (Inventory → दवा → batch → Labels) — scan करते ही वही batch।
+>    - Expired पैक scan हुआ तो बिक्री रोक दी जाती है। 30 दिन से कम expiry पर "Short expiry — tell customer" चेतावनी।
+> 3. **किस expiry वाली दवा बिकी?** हर bill की हर लाइन पर batch और expiry save होते हैं और invoice पर छपते हैं।
+>    Inventory → दवा → batch no. पर click करें → **Batch trace** पेज: कब, किस supplier से आया, किस invoice में, किस customer/doctor को कितना बिका।
+>    Sales में exact batch no. से भी search कर सकते हैं (जैसे recall में)।
+
+| Situation | What MediPOS does |
+|---|---|
+| New delivery of a medicine already in stock | Saved as a **new batch** with its own batch no., expiry, MRP and quantity. Purchase entry shows the batches already in stock. |
+| Same batch no. typed with a different expiry | **Rejected** — one manufacturing batch has one expiry (catches typing mistakes). Same batch + same expiry tops up stock. |
+| Supplier sends short-expiry stock (≤ 90 days) | Warning on the purchase line. |
+| Scan a plain product barcode, several batches in stock | **Batch picker**: pharmacist matches the batch/expiry printed on the pack; earliest expiry is highlighted (FEFO). Keys 1–9, Enter = FEFO. Can be switched to automatic FEFO in Settings. |
+| Scan a **GS1 2D code** (DataMatrix/QR on the pack: GTIN + batch + expiry + serial) | The exact batch is billed automatically. Works with USB 2D scanners (with or without GS separators) and the camera. |
+| Scan a **MediPOS batch label** (`MPB000123`) | The exact batch is billed. Print labels per batch from the product page, the batch page or a purchase. |
+| Scan an **expired pack** | Sale refused with a clear message. |
+| Batch expires within N days (Settings, default 30) | "Short expiry — tell customer" warning in the bill. |
+| Billing a newer batch while an older one is still in stock | Hint on the bill line to sell the older batch first if the pack matches. |
+| "Which customers got batch X?" (recall / complaint) | **Batch trace** page: supplier & purchase, received / sold / returned / written-off, every invoice with customer, mobile and doctor. Sales list can be searched by exact batch no. |
+| Invoice | Every line prints batch no. and expiry. |
 
 ---
 
@@ -152,7 +184,8 @@ docker-compose.yml
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | POST | `/login` | get token |
-| GET | `/pos/lookup/{barcode}` | scan → product + sellable batches (FEFO) |
+| GET | `/pos/lookup?code=` | scan (barcode, GS1 2D code or batch label) → product, sellable batches, `matched_batch_id` |
+| GET | `/batches/{id}/trace` | batch traceability (purchase → invoices → customers) |
 | GET | `/pos/search?q=` | search by name / salt / code |
 | POST | `/sales` | create bill (items, payments, customer, doctor/Rx) |
 | GET | `/sales/{id}/invoice` | invoice data incl. GST summary & amount in words |
@@ -174,4 +207,4 @@ The bill total is rounded to the nearest rupee and the difference is shown as ro
 ```bash
 cd backend && php artisan test
 ```
-Covers FEFO allocation, GST calculation, change, overselling and expired-batch blocking, Schedule H1 prescription rule, credit sales, returns, purchases with free quantity, and role permissions.
+Covers FEFO allocation, GS1 2D-code / batch-label scanning (incl. missing GS separators), expired-pack refusal, same-batch-different-expiry rejection, batch trace, GST calculation, change, overselling and expired-batch blocking, Schedule H1 prescription rule, credit sales, returns, purchases with free quantity, and role permissions.

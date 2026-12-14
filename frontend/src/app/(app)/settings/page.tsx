@@ -31,6 +31,13 @@ export default function SettingsPage() {
       <Card title="Store & invoice" actions={<Button onClick={save} loading={busy}>Save</Button>}>
         <div className="grid gap-3 p-4 md:grid-cols-3">
           {storeFields.map(([k, l]) => <Field key={k} label={l}><Input value={f[k] ?? ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></Field>)}
+          <Field label="When a medicine has several batches" hint="Ask = pharmacist confirms the batch printed on the pack">
+            <Select value={f.batch_selection ?? "ask"} onChange={(e) => setF({ ...f, batch_selection: e.target.value })}>
+              <option value="ask">Ask which batch (recommended)</option>
+              <option value="fefo">Auto: earliest expiry first (FEFO)</option>
+            </Select>
+          </Field>
+          <Field label="Short-expiry warning at billing (days)"><Input type="number" min={0} value={f.near_expiry_sale_days ?? "30"} onChange={(e) => setF({ ...f, near_expiry_sale_days: e.target.value })} /></Field>
           <Field label="Address" className="md:col-span-3"><Textarea rows={2} value={f.store_address ?? ""} onChange={(e) => setF({ ...f, store_address: e.target.value })} /></Field>
           <Field label="Invoice footer / terms" className="md:col-span-3"><Textarea rows={2} value={f.invoice_footer ?? ""} onChange={(e) => setF({ ...f, invoice_footer: e.target.value })} /></Field>
         </div>

@@ -24,7 +24,7 @@ export default function SalesPage() {
         <div className="flex flex-wrap gap-2 border-b border-slate-100 p-3">
           <div className="relative min-w-60 flex-1">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <Input className="pl-9" placeholder="Invoice no, customer name or mobile" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+            <Input className="pl-9" placeholder="Invoice no, customer, mobile or exact batch no" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
           </div>
           <Input type="date" className="w-auto" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} aria-label="From date" />
           <Input type="date" className="w-auto" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} aria-label="To date" />
